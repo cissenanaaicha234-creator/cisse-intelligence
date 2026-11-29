@@ -4,6 +4,7 @@ import rateLimit from "express-rate-limit";
 import OpenAI from "openai";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { timingSafeEqual } from "node:crypto";
 
 const app = express();
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -15,6 +16,42 @@ app.use(express.json({ limit: "20kb" }));
 // Page principale
 app.get("/", (_req, res) => {
   res.sendFile(path.join(here, "index.html"));
+});
+
+// Espace administrateur protégé par la variable ADMIN_PASSWORD sur Render.
+app.get("/admin", (req, res) => {
+  const expectedPassword = process.env.ADMIN_PASSWORD;
+  if (!expectedPassword) {
+    return res.status(503).send("Espace administrateur indisponible : configure ADMIN_PASSWORD.");
+  }
+
+  const authorization = req.get("authorization") || "";
+  const match = authorization.match(/^Basic\s+(.+)$/i);
+  if (!match) {
+    res.set("WWW-Authenticate", 'Basic realm="CISSE INTELLIGENCE Admin", charset="UTF-8"');
+    return res.status(401).send("Authentification administrateur requise.");
+  }
+
+  let credentials;
+  try {
+    credentials = Buffer.from(match[1], "base64").toString("utf8");
+  } catch {
+    return res.status(401).send("Identifiants invalides.");
+  }
+
+  const separator = credentials.indexOf(":");
+  const username = separator < 0 ? "" : credentials.slice(0, separator);
+  const suppliedPassword = Buffer.from(separator < 0 ? "" : credentials.slice(separator + 1));
+  const expected = Buffer.from(expectedPassword);
+  const passwordMatches = suppliedPassword.length === expected.length &&
+    timingSafeEqual(suppliedPassword, expected);
+
+  if (username !== "admin" || !passwordMatches) {
+    res.set("WWW-Authenticate", 'Basic realm="CISSE INTELLIGENCE Admin", charset="UTF-8"');
+    return res.status(401).send("Identifiants invalides.");
+  }
+
+  return res.sendFile(path.join(here, "admin.html"));
 });
 
 // Limitation des messages
